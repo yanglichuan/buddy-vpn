@@ -1,0 +1,23 @@
+# Build
+build/
+.build/
+*.o
+*.swiftmodule
+*.swiftdoc
+*.dSYM/
+
+# 图标中间产物（AppIcon.icns 已入库，可由 scripts/make_icon.swift 重新生成）
+Resources/AppIcon.iconset/
+Resources/AppIcon-1024.png
+
+# macOS
+.DS_Store
+*.swp
+
+# Xcode
+xcuserdata/
+*.xcworkspace/xcuserdata/
+
+# Local secrets / personal config
+*.local.json
+.env
