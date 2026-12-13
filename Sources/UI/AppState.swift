@@ -1,6 +1,19 @@
 import Foundation
 import Combine
 
+/// 节点按可用性分组，能用的集中放最前面。
+struct NodeGroups {
+    /// 测速通过（alive == true），延迟升序
+    var usable: [Node]
+    /// 还没测速
+    var untested: [Node]
+    /// 测速失败 / 超时
+    var dead: [Node]
+
+    var isEmpty: Bool { usable.isEmpty && untested.isEmpty && dead.isEmpty }
+    var total: Int { usable.count + untested.count + dead.count }
+}
+
 enum ConnectionStatus: Equatable {
     case disconnected
     case connecting
@@ -292,6 +305,26 @@ final class AppState: ObservableObject {
     }
 
     var aliveCount: Int { nodes.filter { $0.alive == true }.count }
+
+    /// 仅可用的节点（受搜索与协议筛选影响），延迟升序
+    var usableNodes: [Node] { filteredNodes.filter { $0.alive == true } }
+
+    /// 已测速的节点数
+    var testedCount: Int { nodes.filter { $0.alive != nil }.count }
+
+    /// 按可用性分组：能用的节点集中排在最前面，不可用的一律沉底。
+    /// 组内保持 filteredNodes 的顺序（延迟升序）。
+    var nodeGroups: NodeGroups {
+        var usable: [Node] = [], untested: [Node] = [], dead: [Node] = []
+        for n in filteredNodes {
+            switch n.alive {
+            case .some(true):  usable.append(n)
+            case .some(false): dead.append(n)
+            case .none:        untested.append(n)
+            }
+        }
+        return NodeGroups(usable: usable, untested: untested, dead: dead)
+    }
 
     var protocolCounts: [ProxyProtocol: Int] {
         var d: [ProxyProtocol: Int] = [:]

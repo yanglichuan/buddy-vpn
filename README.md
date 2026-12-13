@@ -22,7 +22,7 @@ BuddyVPN 是一个**代理客户端**，不是 VPN 服务商。它本身不提�
 
 1. 从 GitHub 上公开的免费节点订阅仓库抓取节点；
 2. 用自研的纯 Swift 协议内核在本地建立代理；
-3. 提供一个菜单栏小面板 + 主窗口，点一下就能连。
+3. 提供一个原生主窗口，点一下就能连。
 
 整个应用 **2.0 MB**，不依赖 Xcode、不依赖任何第三方二进制（协议栈全部自己实现，用的只有系统自带的 `Network.framework` 与 `CryptoKit`）。
 
@@ -30,21 +30,24 @@ BuddyVPN 是一个**代理客户端**，不是 VPN 服务商。它本身不提�
 
 ## 截图
 
-<table>
-<tr>
-<td align="center" valign="top"><img src="docs/screenshots/01-menubar.png" width="300"><br><sub>菜单栏面板</sub></td>
-<td align="center" valign="top"><img src="docs/screenshots/02-main-nodes.png" width="640"><br><sub>主窗口 · 节点</sub></td>
-</tr>
-</table>
+<p align="center">
+  <img src="docs/screenshots/06-main-usable.png" width="820"><br>
+  <sub>「可用」标签页 —— 测速通过的节点全在这里，按延迟从快到慢</sub>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/01-main-nodes.png" width="820"><br>
+  <sub>「节点」标签页 —— 全部节点按可用性分组：可用 → 未测速 → 不可用（默认折叠）</sub>
+</p>
 
 <table>
 <tr>
-<td><img src="docs/screenshots/03-main-sources.png"><br><sub>订阅源</sub></td>
-<td><img src="docs/screenshots/04-main-logs.png"><br><sub>连接日志</sub></td>
+<td><img src="docs/screenshots/02-main-sources.png"><br><sub>订阅源</sub></td>
+<td><img src="docs/screenshots/03-main-logs.png"><br><sub>连接日志</sub></td>
 </tr>
 <tr>
-<td><img src="docs/screenshots/05-main-settings.png"><br><sub>设置</sub></td>
-<td><img src="docs/screenshots/06-main-about.png"><br><sub>关于</sub></td>
+<td><img src="docs/screenshots/04-main-settings.png"><br><sub>设置</sub></td>
+<td><img src="docs/screenshots/05-main-about.png"><br><sub>关于</sub></td>
 </tr>
 </table>
 
@@ -52,13 +55,14 @@ BuddyVPN 是一个**代理客户端**，不是 VPN 服务商。它本身不提�
 
 ## 特性
 
-- **菜单栏常驻** —— 不占 Dock，一个图标管所有事；点开是 384×640 的小面板，关掉也不占地方
+- **Dock 图标应用** —— 启动即开主窗口，顶部有完整的应用菜单（连接 / 窗口）；关掉窗口连接不断，点 Dock 图标随时唤回
 - **一键连接** —— 大圆环点一下连/断，连接时自动设置系统代理，断开自动还原
+- **可用节点集中** —— 侧栏独立的「可用」标签页只放测速通过的节点，按延迟从快到慢排；「节点」页则分成 可用 → 未测速 → 不可用（默认折叠）三组，死节点不会淹没列表
 - **自动找节点** —— 内置 6 个持续更新的免费订阅源，并支持从 GitHub 搜索并发现新的订阅仓库
 - **一键测速** —— 并发 TCP/TLS 握手测延迟，信号条 + 毫秒数直观显示，可自动选中最快节点
 - **协议齐全** —— Shadowsocks / VLESS / Trojan / SOCKS5，TCP 与 WebSocket 传输，可选 TLS
 - **混合端口** —— 同一个本地端口同时支持 SOCKS5 与 HTTP，手动配置浏览器/终端都很方便
-- **实时流量** —— 面板里有上下行速率曲线、累计流量、当前会话数
+- **实时流量** —— 窗口里有上下行速率曲线、累计流量、当前会话数
 - **连接日志** —— 环形缓冲 800 条，可一键复制全部，排查问题很省事
 - **零依赖内核** —— 协议实现全部是纯 Swift 源码，可读、可审计、可自行编译
 
@@ -103,13 +107,13 @@ cd buddy-vpn
 
 ## 使用
 
-1. 启动后菜单栏出现图标，点击打开面板
-2. 点 **抓取** —— 并发拉取所有启用的订阅源
-3. 点 **测速** —— 可选；不测速也能直接选节点连
-4. 点中央大圆环 —— 连接。开启「连接时自动设置系统代理」后，整个系统走代理
+1. 启动后自动弹出主窗口（Dock 里也有图标）
+2. 点 **抓取节点** —— 并发拉取所有启用的订阅源
+3. 点 **全部测速** —— 测完可用节点会自动集中到列表最上面；不测速也能直接选节点连
+4. 点左侧栏的 **连接**（或顶部菜单「连接 → 连接 / 断开」，⌘D）—— 开启「连接时自动设置系统代理」后，整个系统走代理
 5. 想换节点，直接在列表里点另一个；连接中切换会自动重连
 
-主窗口（面板右上角按钮）里有 5 个标签页：节点、订阅源、日志、设置、关于。
+主窗口左侧有 6 个标签页：节点、可用、订阅源、日志、设置、关于。关掉窗口不会断开连接，点 Dock 图标随时唤回；⌘Q 退出时会自动恢复系统代理。
 
 ### 手动使用代理
 
@@ -179,13 +183,12 @@ Sources/
 │   ├── LatencyTester.swift     并发测速
 │   └── Log.swift               环形缓冲日志
 ├── UI/
-│   ├── AppState.swift      全局状态、持久化、连接编排
+│   ├── AppState.swift      全局状态、持久化、连接编排、节点分组
 │   ├── Theme.swift         配色、格式化、离屏渲染开关
 │   ├── Components.swift    徽章、连接圆环、速度曲线、节点行…
-│   ├── MenuBarView.swift   菜单栏弹出面板
-│   └── MainWindowView.swift 主窗口（5 个标签页）
+│   └── MainWindowView.swift 主窗口（6 个标签页）
 └── App/
-    ├── AppDelegate.swift   状态栏图标、Popover、窗口管理、退出还原
+    ├── AppDelegate.swift   Dock 图标、顶部菜单、窗口管理、退出还原
     ├── SelfTest.swift      协议一致性 / 密码学 / 端到端自检
     └── Snapshot.swift      用 ImageRenderer 渲染 README 截图
 ```

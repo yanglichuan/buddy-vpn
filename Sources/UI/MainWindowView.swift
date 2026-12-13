@@ -2,6 +2,7 @@ import SwiftUI
 
 enum MainTab: String, CaseIterable, Identifiable {
     case nodes = "节点"
+    case usable = "可用"
     case sources = "订阅源"
     case logs = "日志"
     case settings = "设置"
@@ -12,6 +13,7 @@ enum MainTab: String, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .nodes: return "list.bullet.rectangle"
+        case .usable: return "checkmark.seal.fill"
         case .sources: return "antenna.radiowaves.left.and.right"
         case .logs: return "text.alignleft"
         case .settings: return "gearshape"
@@ -28,6 +30,8 @@ struct MainWindowView: View {
     @State private var tab: MainTab
     @State private var newSourceName = ""
     @State private var newSourceURL = ""
+    /// 折叠的分组；「不可用」默认折叠，避免一堆死节点占满列表
+    @State private var collapsedGroups: Set<String> = ["dead"]
 
     init(state: AppState, initialTab: MainTab = .nodes) {
         self.state = state
@@ -82,6 +86,11 @@ struct MainWindowView: View {
                                 .font(.system(size: 10, design: .monospaced))
                                 .foregroundStyle(Theme.textTertiary)
                         }
+                        if t == .usable {
+                            Text("\(state.aliveCount)")
+                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(state.aliveCount > 0 ? Theme.green : Theme.textTertiary)
+                        }
                     }
                     .foregroundStyle(tab == t ? Theme.textPrimary : Theme.textSecondary)
                     .padding(.horizontal, 10)
@@ -128,6 +137,28 @@ struct MainWindowView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(state.currentNode == nil && !state.status.isConnected)
+
+                // 实时速率曲线
+                VStack(spacing: 6) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 8, weight: .bold))
+                            .foregroundStyle(Theme.accent2)
+                        Text(Format.speed(state.upSpeed))
+                            .font(.system(size: 10, weight: .medium, design: .rounded))
+                            .foregroundStyle(Theme.textSecondary)
+                        Spacer()
+                        Text(Format.speed(state.downSpeed))
+                            .font(.system(size: 10, weight: .medium, design: .rounded))
+                            .foregroundStyle(Theme.textSecondary)
+                        Image(systemName: "arrow.down")
+                            .font(.system(size: 8, weight: .bold))
+                            .foregroundStyle(Theme.accent1)
+                    }
+                    SpeedGraph(samples: state.speedHistory)
+                        .frame(height: 34)
+                }
+                .padding(.top, 2)
             }
             .padding(12)
             .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.panel))
@@ -144,6 +175,7 @@ struct MainWindowView: View {
     private var content: some View {
         switch tab {
         case .nodes: nodesTab
+        case .usable: usableTab
         case .sources: sourcesTab
         case .logs: logsTab
         case .settings: settingsTab
@@ -152,6 +184,25 @@ struct MainWindowView: View {
     }
 
     // MARK: 节点
+
+    /// 协议筛选胶囊（节点 / 可用 两个标签页共用）
+    @ViewBuilder
+    private var protocolChips: some View {
+        ForEach(ProxyProtocol.allCases) { p in
+            let active = state.protocolFilter == p
+            Button {
+                state.protocolFilter = active ? nil : p
+            } label: {
+                Text(p.shortName)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(active ? Color.black : Color(hex: p.accentHex))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(active ? Color(hex: p.accentHex) : Color(hex: p.accentHex).opacity(0.14)))
+            }
+            .buttonStyle(.plain)
+        }
+    }
 
     private var nodesTab: some View {
         VStack(spacing: 0) {
@@ -169,20 +220,7 @@ struct MainWindowView: View {
                 HStack(spacing: 10) {
                     SearchField(text: $state.searchText)
                         .frame(maxWidth: 320)
-                    ForEach(ProxyProtocol.allCases) { p in
-                        let active = state.protocolFilter == p
-                        Button {
-                            state.protocolFilter = active ? nil : p
-                        } label: {
-                            Text(p.shortName)
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(active ? Color.black : Color(hex: p.accentHex))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(Capsule().fill(active ? Color(hex: p.accentHex) : Color(hex: p.accentHex).opacity(0.14)))
-                        }
-                        .buttonStyle(.plain)
-                    }
+                    protocolChips
                     Spacer()
                     IconButton(systemName: "arrow.clockwise", title: "抓取节点",
                                spinning: state.isFetching, disabled: state.isFetching) {
@@ -202,32 +240,171 @@ struct MainWindowView: View {
                 emptyState
             } else if isSnapshot {
                 VStack(spacing: 2) { nodeRows(limit: 7) }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
                     .frame(maxHeight: .infinity, alignment: .top)
                     .clipped()
             } else {
                 ScrollView {
                     LazyVStack(spacing: 2) { nodeRows(limit: 400) }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
                 }
             }
         }
     }
 
-    @ViewBuilder
-    private func nodeRows(limit: Int) -> some View {
-        ForEach(state.filteredNodes.prefix(limit)) { node in
-            NodeRow(node: node,
-                    isSelected: state.selectedNodeID == node.key,
-                    isConnected: state.status.isConnected && state.selectedNodeID == node.key,
-                    showSource: true) {
-                state.connect(to: node)
+    // MARK: 可用（只放能连的节点）
+
+    private var usableTab: some View {
+        VStack(spacing: 0) {
+            VStack(spacing: 12) {
+                HStack(spacing: 12) {
+                    StatTile(title: "可用节点", value: "\(state.aliveCount)", accent: Theme.green)
+                    StatTile(title: "已测速", value: "\(state.testedCount)")
+                    StatTile(title: "节点总数", value: "\(state.nodes.count)")
+                    StatTile(title: "活跃连接", value: "\(state.sessionCount)")
+                    StatTile(title: "上传", value: Format.total(state.totalUp), accent: Theme.accent2)
+                    StatTile(title: "下载", value: Format.total(state.totalDown), accent: Theme.accent1)
+                }
+
+                HStack(spacing: 10) {
+                    SearchField(text: $state.searchText)
+                        .frame(maxWidth: 320)
+                    protocolChips
+                    Spacer()
+                    IconButton(systemName: "arrow.clockwise", title: "抓取节点",
+                               spinning: state.isFetching, disabled: state.isFetching) {
+                        state.refreshNodes()
+                    }
+                    IconButton(systemName: "gauge.with.dots.needle.33percent", title: "全部测速",
+                               spinning: state.isTesting, disabled: state.isTesting || state.nodes.isEmpty) {
+                        state.testAllLatencies()
+                    }
+                }
             }
-            .contextMenu {
-                Button("连接") { state.connect(to: node) }
-                Button("测速") { state.testOne(node) }
+            .padding(16)
+
+            Rectangle().fill(Theme.stroke).frame(height: 1)
+
+            if state.usableNodes.isEmpty {
+                usableEmptyState
+            } else if isSnapshot {
+                VStack(spacing: 2) {
+                    ForEach(state.usableNodes.prefix(7)) { node in nodeRow(node) }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .frame(maxHeight: .infinity, alignment: .top)
+                .clipped()
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 2) {
+                        ForEach(state.usableNodes.prefix(400)) { node in nodeRow(node) }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                }
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
+    }
+
+    private var usableEmptyState: some View {
+        VStack(spacing: 12) {
+            Image(systemName: state.isTesting ? "gauge.with.dots.needle.33percent" : "checkmark.seal")
+                .font(.system(size: 34))
+                .foregroundStyle(Theme.textTertiary)
+            Text(state.isTesting ? "正在测速…" : "还没有可用节点")
+                .font(.system(size: 14))
+                .foregroundStyle(Theme.textSecondary)
+            Text(state.nodes.isEmpty ? "先抓取节点，再测速" : "测速通过的节点会自动出现在这里")
+                .font(.system(size: 12))
+                .foregroundStyle(Theme.textTertiary)
+            if !state.isTesting && !state.nodes.isEmpty {
+                Button {
+                    state.testAllLatencies()
+                } label: {
+                    Text("全部测速")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 8)
+                        .background(Capsule().fill(Theme.accentGradient))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    @ViewBuilder
+    private func nodeRows(limit: Int) -> some View {
+        let groups = state.nodeGroups
+        if isSnapshot {
+            // 截图只画可用节点
+            ForEach(groups.usable.prefix(limit)) { node in nodeRow(node) }
+        } else {
+            groupSection(id: "usable", title: "可用", nodes: groups.usable,
+                         accent: Theme.green, limit: limit, collapsible: false)
+            groupSection(id: "untested", title: "未测速", nodes: groups.untested,
+                         accent: Theme.textSecondary, limit: limit)
+            groupSection(id: "dead", title: "不可用", nodes: groups.dead,
+                         accent: Theme.red, limit: limit)
+        }
+    }
+
+    @ViewBuilder
+    private func groupSection(id: String,
+                              title: String,
+                              nodes: [Node],
+                              accent: Color,
+                              limit: Int,
+                              collapsible: Bool = true) -> some View {
+        if !nodes.isEmpty {
+            let isCollapsed = collapsedGroups.contains(id)
+            Button {
+                guard collapsible else { return }
+                if isCollapsed { collapsedGroups.remove(id) } else { collapsedGroups.insert(id) }
+            } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(Theme.textTertiary)
+                        .frame(width: 10)
+                    Circle().fill(accent).frame(width: 6, height: 6)
+                    Text(title)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Theme.textSecondary)
+                    Text("\(nodes.count)")
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(Theme.textTertiary)
+                    Spacer()
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!collapsible)
+
+            if !isCollapsed {
+                ForEach(nodes.prefix(limit)) { node in nodeRow(node) }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func nodeRow(_ node: Node) -> some View {
+        NodeRow(node: node,
+                isSelected: state.selectedNodeID == node.key,
+                isConnected: state.status.isConnected && state.selectedNodeID == node.key,
+                showSource: true) {
+            state.connect(to: node)
+        }
+        .contextMenu {
+            Button("连接") { state.connect(to: node) }
+            Button("测速") { state.testOne(node) }
+        }
     }
 
     private var emptyState: some View {

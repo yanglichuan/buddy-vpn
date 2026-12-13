@@ -14,28 +14,28 @@ enum SnapshotRunner {
         let state = AppState(preview: true)
 
         let shots: [(String, AnyView, CGSize)] = [
-            ("01-menubar", AnyView(
-                MenuBarView(state: state, onOpenMainWindow: {}, onQuit: {})
-            ), CGSize(width: 384, height: 640)),
-
-            ("02-main-nodes", AnyView(
+            ("01-main-nodes", AnyView(
                 MainWindowView(state: state, initialTab: .nodes)
             ), CGSize(width: 980, height: 660)),
 
-            ("03-main-sources", AnyView(
+            ("02-main-sources", AnyView(
                 MainWindowView(state: state, initialTab: .sources)
             ), CGSize(width: 980, height: 660)),
 
-            ("04-main-logs", AnyView(
+            ("03-main-logs", AnyView(
                 MainWindowView(state: state, initialTab: .logs)
             ), CGSize(width: 980, height: 660)),
 
-            ("05-main-settings", AnyView(
+            ("04-main-settings", AnyView(
                 MainWindowView(state: state, initialTab: .settings)
             ), CGSize(width: 980, height: 660)),
 
-            ("06-main-about", AnyView(
+            ("05-main-about", AnyView(
                 MainWindowView(state: state, initialTab: .about)
+            ), CGSize(width: 980, height: 660)),
+
+            ("06-main-usable", AnyView(
+                MainWindowView(state: state, initialTab: .usable)
             ), CGSize(width: 980, height: 660))
         ]
 

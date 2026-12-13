@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 // BuddyVPN 入口。
-//   BuddyVPN                      启动菜单栏应用
+//   BuddyVPN                      启动主窗口（Dock 图标应用）
 //   BuddyVPN --selftest           命令行端到端自检
 //   BuddyVPN --snapshot <目录>    渲染界面截图
 //   BuddyVPN --version            版本号
@@ -47,5 +47,5 @@ if let idx = args.firstIndex(of: "--snapshot"), idx + 1 < args.count {
 
 let delegate = AppDelegate()
 app.delegate = delegate
-app.setActivationPolicy(.accessory)   // 只在菜单栏显示，不占 Dock
+app.setActivationPolicy(.regular)     // 普通应用：显示 Dock 图标与顶部菜单栏
 app.run()

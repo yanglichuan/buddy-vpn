@@ -1,16 +1,16 @@
 import AppKit
 import SwiftUI
 
+/// Dock 图标应用：启动即显示主窗口，关闭窗口不退出（代理连接保持），
+/// 点击 Dock 图标可重新唤起窗口。
 final class AppDelegate: NSObject, NSApplicationDelegate {
 
-    private var statusItem: NSStatusItem!
-    private var popover: NSPopover!
     private var mainWindow: NSWindow?
     private let state = AppState.shared
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        setupStatusItem()
-        setupPopover()
+        setupMainMenu()
+        openMainWindow()
 
         // 首次启动没有节点时自动抓取
         if state.nodes.isEmpty {
@@ -25,71 +25,62 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    // MARK: - 菜单栏
-
-    private func setupStatusItem() {
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        if let button = statusItem.button {
-            button.image = NSImage(systemSymbolName: "bolt.horizontal.circle",
-                                   accessibilityDescription: "BuddyVPN")
-            button.image?.isTemplate = true
-            button.target = self
-            button.action = #selector(statusItemClicked(_:))
-            button.sendAction(on: [.leftMouseUp, .rightMouseUp])
-        }
+    /// 关闭窗口后继续运行（连接不能断），从 Dock 图标可再次打开
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
     }
 
-    @objc private func statusItemClicked(_ sender: NSStatusBarButton) {
-        let event = NSApp.currentEvent
-        if event?.type == .rightMouseUp {
-            showMenu()
-        } else {
-            togglePopover()
-        }
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        openMainWindow()
+        return true
     }
 
-    private func showMenu() {
-        let menu = NSMenu()
-        menu.addItem(withTitle: "打开主窗口", action: #selector(openMainWindow), keyEquivalent: "")
-        menu.addItem(withTitle: state.status.isConnected ? "断开连接" : "连接",
-                     action: #selector(toggleConnection), keyEquivalent: "")
-        menu.addItem(.separator())
-        menu.addItem(withTitle: "抓取节点", action: #selector(refreshNodes), keyEquivalent: "")
-        menu.addItem(withTitle: "全部测速", action: #selector(testAll), keyEquivalent: "")
-        menu.addItem(.separator())
-        menu.addItem(withTitle: "退出 BuddyVPN", action: #selector(quit), keyEquivalent: "q")
-        for item in menu.items where item.action != nil { item.target = self }
-        statusItem.menu = menu
-        statusItem.button?.performClick(nil)
-        statusItem.menu = nil
-    }
+    // MARK: - 顶部菜单栏
 
-    // MARK: - 弹出面板
+    private func setupMainMenu() {
+        let mainMenu = NSMenu()
 
-    private func setupPopover() {
-        popover = NSPopover()
-        popover.behavior = .transient
-        popover.animates = true
-        popover.contentSize = NSSize(width: 384, height: 640)
-        let root = MenuBarView(
-            state: state,
-            onOpenMainWindow: { [weak self] in
-                self?.popover.performClose(nil)
-                self?.openMainWindow()
-            },
-            onQuit: { [weak self] in self?.quit() }
-        )
-        popover.contentViewController = NSHostingController(rootView: root)
-    }
+        // BuddyVPN
+        let appItem = NSMenuItem()
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "关于 BuddyVPN",
+                        action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "隐藏 BuddyVPN",
+                        action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "退出 BuddyVPN",
+                        action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appItem.submenu = appMenu
+        mainMenu.addItem(appItem)
 
-    @objc private func togglePopover() {
-        guard let button = statusItem.button else { return }
-        if popover.isShown {
-            popover.performClose(nil)
-        } else {
-            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-            popover.contentViewController?.view.window?.makeKey()
-        }
+        // 连接
+        let connItem = NSMenuItem()
+        let connMenu = NSMenu(title: "连接")
+        let toggle = connMenu.addItem(withTitle: "连接 / 断开",
+                                      action: #selector(toggleConnection), keyEquivalent: "d")
+        toggle.target = self
+        let refresh = connMenu.addItem(withTitle: "抓取节点",
+                                       action: #selector(refreshNodes), keyEquivalent: "r")
+        refresh.target = self
+        let test = connMenu.addItem(withTitle: "全部测速",
+                                    action: #selector(testAll), keyEquivalent: "t")
+        test.target = self
+        connItem.submenu = connMenu
+        mainMenu.addItem(connItem)
+
+        // 窗口
+        let windowItem = NSMenuItem()
+        let windowMenu = NSMenu(title: "窗口")
+        windowMenu.addItem(withTitle: "最小化",
+                           action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windowMenu.addItem(withTitle: "关闭",
+                           action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        windowItem.submenu = windowMenu
+        mainMenu.addItem(windowItem)
+
+        NSApp.mainMenu = mainMenu
+        NSApp.windowsMenu = windowMenu
     }
 
     // MARK: - 主窗口
@@ -115,9 +106,4 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func toggleConnection() { state.toggle() }
     @objc private func refreshNodes() { state.refreshNodes() }
     @objc private func testAll() { state.testAllLatencies() }
-
-    @objc private func quit() {
-        if state.status.isConnected { state.disconnect() }
-        NSApp.terminate(nil)
-    }
 }
