@@ -5,10 +5,64 @@ import Network
 /// 用来验证内核（Shadowsocks / VLESS / Trojan / SOCKS5 / HTTP）是否真的能用。
 enum SelfTest {
 
+    /// 对本机 state.json 里已抓取的节点做端到端验证，列出真正能用的。
+    /// 用法：BuddyVPN --verify [数量]
+    static func verifySavedNodes(limit: Int = 300) async -> Int32 {
+        print("══════════════════════════════════════════════")
+        print("  端到端验证（真正通过节点发一次 HTTP 请求）")
+        print("══════════════════════════════════════════════")
+
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("BuddyVPN", isDirectory: true)
+        let url = dir.appendingPathComponent("state.json")
+        guard let data = try? Data(contentsOf: url),
+              let saved = try? JSONDecoder().decode(AppState.Persisted.self, from: data) else {
+            print("✗ 读不到已保存的节点（先在应用里点「抓取节点」）：\(url.path)")
+            return 1
+        }
+
+        let targets = Array(saved.nodes.filter { $0.alive != false }.prefix(limit))
+        guard !targets.isEmpty else {
+            print("✗ 没有待验证的节点")
+            return 1
+        }
+        print("待验证 \(targets.count) 个节点（库内共 \(saved.nodes.count) 个）\n")
+
+        var usable: [Node] = []
+        var done = 0
+        let batchSize = 24
+        var index = 0
+        while index < targets.count {
+            let batch = Array(targets[index..<min(index + batchSize, targets.count)])
+            await withTaskGroup(of: (Node, Bool).self) { group in
+                for node in batch {
+                    group.addTask { (node, await NodeVerifier.verify(node)) }
+                }
+                for await (node, ok) in group {
+                    done += 1
+                    if ok { usable.append(node) }
+                    if done % 24 == 0 {
+                        print("  …已验证 \(done)/\(targets.count)，可用 \(usable.count)")
+                    }
+                }
+            }
+            index += batchSize
+        }
+
+        usable.sort { ($0.latency ?? Int.max) < ($1.latency ?? Int.max) }
+        print("\n真正可用：\(usable.count) / \(targets.count)")
+        for n in usable.prefix(25) {
+            let ms = n.latency.map { "\($0)ms" } ?? "—"
+            print("  ✓ \(ms.padding(toLength: 7, withPad: " ", startingAt: 0)) \(n.proto.shortName.padding(toLength: 7, withPad: " ", startingAt: 0)) \(n.displayName)  [\(n.host):\(n.port)]")
+        }
+        return usable.isEmpty ? 1 : 0
+    }
+
     /// 跨并发传递结果用的小盒子（避免「并发闭包里修改被捕获的 var」）
     final class ResultBox {
         var nodes: [Node] = []
         var skipped = 0
+        var exitCode: Int32 = 1
     }
 
     static func run() -> Int32 {

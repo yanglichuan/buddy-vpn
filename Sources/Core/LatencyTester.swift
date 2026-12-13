@@ -30,4 +30,13 @@ enum LatencyTester {
             }
         }
     }
+
+    /// async 版本，供 TaskGroup 并发调用
+    static func measure(_ node: Node, timeout: TimeInterval = 6) async -> Int? {
+        await withCheckedContinuation { cont in
+            test(node, timeout: timeout) { ms in
+                cont.resume(returning: ms)
+            }
+        }
+    }
 }

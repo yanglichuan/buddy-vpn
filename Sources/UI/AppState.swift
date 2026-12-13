@@ -3,15 +3,17 @@ import Combine
 
 /// 节点按可用性分组，能用的集中放最前面。
 struct NodeGroups {
-    /// 测速通过（alive == true），延迟升序
+    /// 端到端验证通过（真正能用），延迟升序
     var usable: [Node]
+    /// 端口可达，但还没验证或验证失败
+    var reachable: [Node]
     /// 还没测速
     var untested: [Node]
     /// 测速失败 / 超时
     var dead: [Node]
 
-    var isEmpty: Bool { usable.isEmpty && untested.isEmpty && dead.isEmpty }
-    var total: Int { usable.count + untested.count + dead.count }
+    var isEmpty: Bool { usable.isEmpty && reachable.isEmpty && untested.isEmpty && dead.isEmpty }
+    var total: Int { usable.count + reachable.count + untested.count + dead.count }
 }
 
 enum ConnectionStatus: Equatable {
@@ -46,7 +48,7 @@ struct Settings: Codable {
     var port: Int = 1080
     var setSystemProxy: Bool = true
     var autoSelectFastest: Bool = true
-    var maxLatencyTest: Int = 80
+    var maxLatencyTest: Int = 300
 }
 
 struct SpeedSample: Identifiable {
@@ -74,6 +76,8 @@ final class AppState: ObservableObject {
     @Published var speedHistory: [SpeedSample] = []
     @Published var isFetching = false
     @Published var isTesting = false
+    /// 测速已完成、正在做端到端验证
+    @Published var isVerifying = false
     @Published var isDiscovering = false
     @Published var sessionCount = 0
     @Published var logs: [LogStore.Entry] = []
@@ -87,7 +91,7 @@ final class AppState: ObservableObject {
 
     // MARK: - 持久化
 
-    private struct Persisted: Codable {
+    struct Persisted: Codable {
         var nodes: [Node]
         var sources: [SubscriptionSource]
         var settings: Settings
@@ -179,7 +183,9 @@ final class AppState: ObservableObject {
                  wsHost: s.6 == .ws ? s.2 : nil,
                  latency: s.5 > 0 ? s.5 : nil,
                  testedAt: Date(),
-                 alive: s.5 > 0)
+                 alive: s.5 > 0,
+                 verified: s.5 > 0,
+                 verifiedAt: Date())
         }
 
         sources = [
@@ -306,24 +312,31 @@ final class AppState: ObservableObject {
 
     var aliveCount: Int { nodes.filter { $0.alive == true }.count }
 
+    /// 真正可用的节点数（端到端验证通过）
+    var usableCount: Int { nodes.filter { $0.isUsable }.count }
+
     /// 仅可用的节点（受搜索与协议筛选影响），延迟升序
-    var usableNodes: [Node] { filteredNodes.filter { $0.alive == true } }
+    var usableNodes: [Node] { filteredNodes.filter { $0.isUsable } }
 
     /// 已测速的节点数
     var testedCount: Int { nodes.filter { $0.alive != nil }.count }
 
-    /// 按可用性分组：能用的节点集中排在最前面，不可用的一律沉底。
+    /// 按可用性分组：真正可用的集中排在最前面，不可用的一律沉底。
     /// 组内保持 filteredNodes 的顺序（延迟升序）。
     var nodeGroups: NodeGroups {
-        var usable: [Node] = [], untested: [Node] = [], dead: [Node] = []
+        var usable: [Node] = [], reachable: [Node] = [], untested: [Node] = [], dead: [Node] = []
         for n in filteredNodes {
-            switch n.alive {
-            case .some(true):  usable.append(n)
-            case .some(false): dead.append(n)
-            case .none:        untested.append(n)
+            if n.isUsable {
+                usable.append(n)
+            } else if n.alive == true {
+                reachable.append(n)      // 端口通，但还没验证 / 验证失败
+            } else if n.alive == false {
+                dead.append(n)
+            } else {
+                untested.append(n)
             }
         }
-        return NodeGroups(usable: usable, untested: untested, dead: dead)
+        return NodeGroups(usable: usable, reachable: reachable, untested: untested, dead: dead)
     }
 
     var protocolCounts: [ProxyProtocol: Int] {
@@ -437,48 +450,93 @@ final class AppState: ObservableObject {
         persist()
     }
 
-    // MARK: - 测速
+    // MARK: - 测速 / 验证
 
+    /// 第一阶段：TCP(+TLS) 握手测延迟；第二阶段：对可达节点做端到端验证。
+    /// 只有验证通过的节点才会进入「可用」列表。
     func testAllLatencies() {
         guard !isTesting else { return }
-        let targets = Array(filteredNodes.prefix(settings.maxLatencyTest))
+        // 优先测还没测过的，其次重测最久没测的，避免永远只测列表前面那几个
+        let ordered = filteredNodes.sorted { a, b in
+            let ta = a.testedAt ?? .distantPast
+            let tb = b.testedAt ?? .distantPast
+            if ta != tb { return ta < tb }
+            return a.displayName < b.displayName
+        }
+        let targets = Array(ordered.prefix(settings.maxLatencyTest))
         guard !targets.isEmpty else { return }
 
         isTesting = true
         LogStore.shared.log("开始测速 \(targets.count) 个节点…")
 
-        let queue = OperationQueue()
-        queue.maxConcurrentOperationCount = 16
-        queue.qualityOfService = .utility
-        let group = DispatchGroup()
+        Task { [weak self] in
+            guard let self else { return }
 
-        for node in targets {
-            group.enter()
-            queue.addOperation {
-                let sem = DispatchSemaphore(value: 0)
-                LatencyTester.test(node) { ms in
-                    DispatchQueue.main.async { self.updateLatency(key: node.key, ms: ms) }
-                    sem.signal()
-                }
-                sem.wait()
-                group.leave()
+            // ---- 阶段一：TCP 测速 ----
+            await self.runInBatches(targets, size: 32) { node in
+                let ms = await LatencyTester.measure(node)
+                await MainActor.run { self.updateLatency(key: node.key, ms: ms) }
             }
-        }
+            let aliveCount = await MainActor.run { self.nodes.filter { $0.alive == true }.count }
+            LogStore.shared.log("测速完成：\(aliveCount) 个节点端口可达，开始端到端验证…")
+            await MainActor.run { self.persist() }
 
-        group.notify(queue: .main) {
-            self.isTesting = false
-            let alive = self.nodes.filter { $0.alive == true }
-            LogStore.shared.log("测速完成：\(alive.count) 个节点可达")
-            if self.settings.autoSelectFastest, !self.status.isConnected {
-                self.selectedNodeID = self.filteredNodes.first(where: { $0.alive == true })?.key
+            // ---- 阶段二：端到端验证（真正发一次 HTTP 请求）----
+            let candidates = await MainActor.run {
+                self.nodes
+                    .filter { $0.alive == true }
+                    .sorted { ($0.latency ?? Int.max) < ($1.latency ?? Int.max) }
+                    .prefix(self.settings.maxLatencyTest)
             }
-            self.persist()
+            await MainActor.run { self.isVerifying = true }
+            await self.runInBatches(Array(candidates), size: 24) { node in
+                let ok = await NodeVerifier.verify(node)
+                await MainActor.run { self.updateVerified(key: node.key, ok: ok) }
+            }
+
+            await MainActor.run { self.finishTesting() }
         }
     }
 
+    /// 分批并发执行，每批结束后回到主线程落盘一次（测速中途退出也不丢结果）
+    private func runInBatches(_ items: [Node],
+                              size: Int,
+                              _ work: @escaping (Node) async -> Void) async {
+        var index = 0
+        while index < items.count {
+            let batch = Array(items[index..<min(index + size, items.count)])
+            await withTaskGroup(of: Void.self) { group in
+                for node in batch {
+                    group.addTask { await work(node) }
+                }
+            }
+            index += size
+            await MainActor.run { self.persist() }
+        }
+    }
+
+    private func finishTesting() {
+        isTesting = false
+        isVerifying = false
+        let usable = nodes.filter { $0.isUsable }
+        LogStore.shared.log("验证完成：\(usable.count) 个节点真正可用")
+        if settings.autoSelectFastest, !status.isConnected {
+            selectedNodeID = usable.min(by: { ($0.latency ?? Int.max) < ($1.latency ?? Int.max) })?.key
+        }
+        persist()
+    }
+
     func testOne(_ node: Node) {
-        LatencyTester.test(node) { ms in
-            DispatchQueue.main.async { self.updateLatency(key: node.key, ms: ms) }
+        Task { [weak self] in
+            guard let self else { return }
+            let ms = await LatencyTester.measure(node)
+            await MainActor.run { self.updateLatency(key: node.key, ms: ms) }
+            guard ms != nil else { return }
+            let ok = await NodeVerifier.verify(node)
+            await MainActor.run {
+                self.updateVerified(key: node.key, ok: ok)
+                self.persist()
+            }
         }
     }
 
@@ -487,6 +545,16 @@ final class AppState: ObservableObject {
         nodes[idx].latency = ms
         nodes[idx].alive = (ms != nil)
         nodes[idx].testedAt = Date()
+        if ms == nil {
+            nodes[idx].verified = false
+            nodes[idx].verifiedAt = Date()
+        }
+    }
+
+    private func updateVerified(key: String, ok: Bool) {
+        guard let idx = nodes.firstIndex(where: { $0.key == key }) else { return }
+        nodes[idx].verified = ok
+        nodes[idx].verifiedAt = Date()
     }
 
     // MARK: - 连接

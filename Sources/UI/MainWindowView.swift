@@ -87,9 +87,9 @@ struct MainWindowView: View {
                                 .foregroundStyle(Theme.textTertiary)
                         }
                         if t == .usable {
-                            Text("\(state.aliveCount)")
+                            Text("\(state.usableCount)")
                                 .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(state.aliveCount > 0 ? Theme.green : Theme.textTertiary)
+                                .foregroundStyle(state.usableCount > 0 ? Theme.green : Theme.textTertiary)
                         }
                     }
                     .foregroundStyle(tab == t ? Theme.textPrimary : Theme.textSecondary)
@@ -226,7 +226,7 @@ struct MainWindowView: View {
                                spinning: state.isFetching, disabled: state.isFetching) {
                         state.refreshNodes()
                     }
-                    IconButton(systemName: "gauge.with.dots.needle.33percent", title: "全部测速",
+                    IconButton(systemName: "gauge.with.dots.needle.33percent", title: "测速并验证",
                                spinning: state.isTesting, disabled: state.isTesting || state.nodes.isEmpty) {
                         state.testAllLatencies()
                     }
@@ -260,11 +260,11 @@ struct MainWindowView: View {
         VStack(spacing: 0) {
             VStack(spacing: 12) {
                 HStack(spacing: 12) {
-                    StatTile(title: "可用节点", value: "\(state.aliveCount)", accent: Theme.green)
+                    StatTile(title: "可用节点", value: "\(state.usableCount)", accent: Theme.green)
+                    StatTile(title: "端口可达", value: "\(state.aliveCount)")
                     StatTile(title: "已测速", value: "\(state.testedCount)")
                     StatTile(title: "节点总数", value: "\(state.nodes.count)")
                     StatTile(title: "活跃连接", value: "\(state.sessionCount)")
-                    StatTile(title: "上传", value: Format.total(state.totalUp), accent: Theme.accent2)
                     StatTile(title: "下载", value: Format.total(state.totalDown), accent: Theme.accent1)
                 }
 
@@ -277,7 +277,7 @@ struct MainWindowView: View {
                                spinning: state.isFetching, disabled: state.isFetching) {
                         state.refreshNodes()
                     }
-                    IconButton(systemName: "gauge.with.dots.needle.33percent", title: "全部测速",
+                    IconButton(systemName: "gauge.with.dots.needle.33percent", title: "测速并验证",
                                spinning: state.isTesting, disabled: state.isTesting || state.nodes.isEmpty) {
                         state.testAllLatencies()
                     }
@@ -314,17 +314,19 @@ struct MainWindowView: View {
             Image(systemName: state.isTesting ? "gauge.with.dots.needle.33percent" : "checkmark.seal")
                 .font(.system(size: 34))
                 .foregroundStyle(Theme.textTertiary)
-            Text(state.isTesting ? "正在测速…" : "还没有可用节点")
+            Text(state.isVerifying ? "正在逐个验证能否真正连通…"
+                 : (state.isTesting ? "正在测速…" : "还没有可用节点"))
                 .font(.system(size: 14))
                 .foregroundStyle(Theme.textSecondary)
-            Text(state.nodes.isEmpty ? "先抓取节点，再测速" : "测速通过的节点会自动出现在这里")
+            Text(state.nodes.isEmpty ? "先抓取节点，再测速"
+                 : "只有真正能连通网络的节点才会出现在这里")
                 .font(.system(size: 12))
                 .foregroundStyle(Theme.textTertiary)
             if !state.isTesting && !state.nodes.isEmpty {
                 Button {
                     state.testAllLatencies()
                 } label: {
-                    Text("全部测速")
+                    Text("测速并验证")
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 18)
@@ -346,6 +348,8 @@ struct MainWindowView: View {
         } else {
             groupSection(id: "usable", title: "可用", nodes: groups.usable,
                          accent: Theme.green, limit: limit, collapsible: false)
+            groupSection(id: "reachable", title: "端口可达（未通过验证）", nodes: groups.reachable,
+                         accent: Theme.amber, limit: limit)
             groupSection(id: "untested", title: "未测速", nodes: groups.untested,
                          accent: Theme.textSecondary, limit: limit)
             groupSection(id: "dead", title: "不可用", nodes: groups.dead,
@@ -682,7 +686,7 @@ struct MainWindowView: View {
                                     .foregroundStyle(Theme.textTertiary)
                             }
                             Spacer()
-                            NumberStepper(value: $state.settings.maxLatencyTest, range: 10...300, step: 10)
+                            NumberStepper(value: $state.settings.maxLatencyTest, range: 10...1000, step: 10)
                         }
                     }
                 }

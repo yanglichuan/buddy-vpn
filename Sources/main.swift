@@ -28,6 +28,23 @@ if args.contains("--selftest") {
     exit(code)
 }
 
+if args.contains("--verify") {
+    var limit = 300
+    if let idx = args.firstIndex(of: "--verify"), idx + 1 < args.count,
+       let n = Int(args[idx + 1]), n > 0 {
+        limit = n
+    }
+    let sem = DispatchSemaphore(value: 0)
+    let box = SelfTest.ResultBox()
+    let verifyLimit = limit
+    Task {
+        box.exitCode = await SelfTest.verifySavedNodes(limit: verifyLimit)
+        sem.signal()
+    }
+    sem.wait()
+    exit(box.exitCode)
+}
+
 let app = NSApplication.shared
 
 if let idx = args.firstIndex(of: "--snapshot"), idx + 1 < args.count {

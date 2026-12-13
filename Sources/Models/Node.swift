@@ -80,8 +80,14 @@ struct Node: Identifiable, Codable, Hashable {
     var latency: Int?
     var testedAt: Date?
     var alive: Bool?
+    /// 端到端验证：真正通过该节点建立隧道并完成一次 HTTP 请求
+    var verified: Bool?
+    var verifiedAt: Date?
 
     var id: String { key }
+
+    /// 真正可用的节点：端到端验证通过
+    var isUsable: Bool { verified == true }
 
     var displayName: String {
         name.isEmpty ? "\(host):\(port)" : name
